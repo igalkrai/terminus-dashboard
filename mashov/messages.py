@@ -8,6 +8,8 @@ from datetime import date
 from typing import Any, Literal, TypedDict
 
 GOOD_WORD_CODE = 4
+# Matches real tags only. Math homework has "<" and ">" of its own.
+HTML_TAG = re.compile(r"</?[a-zA-Z][a-zA-Z0-9]*(\s+[a-zA-Z-]+=[^<>]*|\s*/?)>")
 
 Records = list[dict[str, Any]]
 
@@ -23,7 +25,7 @@ class Message(TypedDict):
 
 def clean(text: str | None) -> str:
     """Return one line of plain text. Teachers paste HTML and line breaks."""
-    plain = html.unescape(re.sub(r"<[^>]+>", " ", text or ""))
+    plain = html.unescape(HTML_TAG.sub(" ", text or ""))
     # A straight quote inside Hebrew is a gershayim, as in ש"ב.
     plain = re.sub(r'(?<=[א-ת])"(?=[א-ת])', "״", plain)
     return " ".join(plain.split())

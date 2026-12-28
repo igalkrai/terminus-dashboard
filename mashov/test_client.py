@@ -13,7 +13,14 @@ from typing import Any
 
 import pytest
 
-from client import Client, Forbidden, LoginRejected, MashovError, school_year
+from client import (
+    Client,
+    Forbidden,
+    LoginRejected,
+    MashovError,
+    SessionExpired,
+    school_year,
+)
 
 CHILD = {"childGuid": "child-1", "classCode": "ב", "classNum": 1}
 DEVICE_PASS = '{"pass":"device-secret"}'
@@ -165,6 +172,15 @@ def test_outage_is_not_a_rejected_login(
         new_client().login(1, "parent", "right")
 
     assert not isinstance(caught.value, LoginRejected)
+
+
+def test_ended_session_is_reported(new_client: Callable[[], Client]) -> None:
+    client = new_client()
+    client.login(1, "parent", "right")
+    client.cookies.clear()
+
+    with pytest.raises(SessionExpired):
+        client.homework("child-1")
 
 
 def test_hidden_data_is_forbidden(new_client: Callable[[], Client]) -> None:

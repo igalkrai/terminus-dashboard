@@ -59,7 +59,6 @@ class Feed:
             logger.info("Mashov read.")
         except LoginRejected as error:
             # Another attempt could lock the account, so wait for a new device pass.
-            self._client = None
             self._rejected = self._pass_time()
             logger.error("%s Stopped until check_login.py runs again.", error)
         except MashovError as error:
@@ -67,21 +66,27 @@ class Feed:
 
     def answer(self) -> dict[str, Any] | None:
         """Return what the screen needs, or None when there is nothing to tell yet."""
-        if self._is_rejected():
-            return {**(self.snapshot or {}), "login_needed": True}
-        return self.snapshot
+        if self._rejected is None:
+            return self.snapshot
+        # Told also when it ends: on an error Terminus would keep showing the alert.
+        return {**(self.snapshot or {}), "login_needed": self._is_rejected()}
 
     def _read(self) -> dict[str, Any]:
-        if self._client:
+        # Kept only after a full read, so any failure starts a new session next time.
+        client, self._client = self._client, None
+        if client:
             try:
-                return self._today(self._client)
+                today = self._today(client)
+                self._client = client
+                return today
             except SessionExpired:
-                self._client = None
+                logger.info("The session ended. Renewing.")
 
         client = self.new_client()
         client.renew()
+        today = self._today(client)
         self._client = client
-        return self._today(client)
+        return today
 
     def _today(self, client: Client) -> dict[str, Any]:
         now = self.clock()

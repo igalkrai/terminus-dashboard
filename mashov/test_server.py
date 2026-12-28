@@ -14,7 +14,7 @@ from typing import Any
 
 import pytest
 
-from client import LoginRejected, MashovError, SessionExpired
+from client import Forbidden, LoginRejected, MashovError, SessionExpired
 from server import Feed, new_server
 
 CHILDREN = [
@@ -136,6 +136,19 @@ def test_failed_read_keeps_the_last_snapshot(setup: Setup) -> None:
     assert setup.feed.snapshot["fetched_time"] == "14:05"
 
 
+def test_failed_read_starts_a_new_session_next_time(setup: Setup) -> None:
+    setup.feed.poll()
+    setup.client.read_failures = [Forbidden("homework")]
+    setup.feed.poll()
+    setup.now = datetime(2026, 12, 28, 14, 35)
+
+    setup.feed.poll()
+
+    assert setup.client.renewals == 2
+    assert setup.feed.snapshot is not None
+    assert setup.feed.snapshot["fetched_time"] == "14:35"
+
+
 def test_rejected_login_waits_for_a_new_device_pass(setup: Setup) -> None:
     setup.client.renew_failures = [LoginRejected("no")]
     setup.feed.poll()
@@ -156,7 +169,7 @@ def test_rejected_login_is_told_until_a_new_device_pass(setup: Setup) -> None:
 
     os.utime(setup.state_path, (1, 1))
 
-    assert setup.feed.answer() is None
+    assert setup.feed.answer() == {"login_needed": False}
 
 
 def test_rejected_login_keeps_the_messages_already_read(setup: Setup) -> None:

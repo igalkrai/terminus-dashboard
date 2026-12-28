@@ -5,7 +5,9 @@ from __future__ import annotations
 from datetime import date
 from typing import Any
 
-from messages import messages_for
+import pytest
+
+from messages import clean, messages_for
 
 TODAY = date(2026, 12, 28)
 
@@ -86,6 +88,18 @@ def test_text_is_one_plain_line() -> None:
     records = [homework("שפה", "<p>עמוד&nbsp;12</p>\r\n שאלות 1-3")]
 
     assert messages_for(records, [], TODAY)[0]["text"] == "עמוד 12 שאלות 1-3"
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("השלימו: 3 < 5, 9 > 4", "השלימו: 3 < 5, 9 > 4"),
+        ("a<b ו-c>d", "a<b ו-c>d"),
+        ('<p dir="rtl">עמוד 5<br/>שאלה 2</p>', "עמוד 5 שאלה 2"),
+    ],
+)
+def test_only_real_tags_are_removed(text: str, expected: str) -> None:
+    assert clean(text) == expected
 
 
 def test_straight_quote_becomes_gershayim() -> None:
