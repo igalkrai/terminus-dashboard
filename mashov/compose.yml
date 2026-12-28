@@ -1,0 +1,37 @@
+# Runs next to Terminus and joins its network. No port is published: only Terminus reads it.
+name: "mashov"
+
+services:
+  mashov:
+    image: python:3.13-slim
+    init: true
+    command: python server.py
+    working_dir: /app
+    # The owner of ~/.mashov on the host. The files there are readable by the owner only.
+    user: "${MASHOV_USER:-1001:1001}"
+    environment:
+      TZ: Asia/Jerusalem
+      MASHOV_STATE_DIR: /state
+      PYTHONDONTWRITEBYTECODE: "1"
+      PYTHONUNBUFFERED: "1"
+    volumes:
+      - .:/app:ro
+      - ${HOME}/.mashov:/state
+    networks:
+      - terminus
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          memory: 128M
+          cpus: "0.25"
+
+networks:
+  terminus:
+    name: terminus_default
+    external: true
