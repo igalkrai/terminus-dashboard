@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import http.cookiejar
 import json
-import os
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -22,6 +21,9 @@ BASE_URL = "https://web.mashov.info/api/"
 API_VERSION = "3.20210425"
 APP_VERSION = "4.20250101"
 TIMEOUT_SECONDS = 20
+
+DEFAULT_STATE_DIR = Path.home() / ".mashov"
+STATE_FILE = "device.json"
 
 
 class MashovError(Exception):
@@ -58,7 +60,7 @@ class Client:
 
     def __init__(self, state_dir: Path, base_url: str = BASE_URL) -> None:
         self.base_url = base_url
-        self.state_path = state_dir / "device.json"
+        self.state_path = state_dir / STATE_FILE
         self.cookie_path = state_dir / "cookies.txt"
         self.csrf: str | None = None
         self.children: list[dict[str, Any]] = []
@@ -75,7 +77,7 @@ class Client:
         return bool(self.state.get("device_pass"))
 
     def schools(self) -> list[dict[str, Any]]:
-        return self._request("GET", "schools")[0]
+        return self.get("schools")
 
     def login(self, semel: int, username: str, password: str) -> None:
         """Log in with the password, in exactly one attempt.
@@ -112,23 +114,29 @@ class Client:
         self._start_session("loginDevice", self._device(), headers)
 
     def get(self, path: str, **query: str) -> Any:
-        """Read one API path in the open session.
+        """Read one API path.
 
         Raises:
             Forbidden: If the school hides this data.
             SessionExpired: If a new session is needed.
             MashovError: If the request fails.
         """
-        if query:
-            path = f"{path}?{urllib.parse.urlencode(query)}"
-        return self._request("GET", path)[0]
+        url = f"{path}?{urllib.parse.urlencode(query)}" if query else path
+        try:
+            return self._request("GET", url)[0]
+        except urllib.error.HTTPError as error:
+            if error.code == 401:
+                raise SessionExpired("The session ended.") from None
+            if error.code == 403:
+                raise Forbidden(path) from None
+            raise MashovError(f"HTTP {error.code} for {path}") from None
 
     def homework(self, child_guid: str) -> list[dict[str, Any]]:
-        return self.get(f"students/{child_guid}/homework")
+        return self.get(f"students/{child_guid}/homework") or []
 
     def behavior(self, child_guid: str, start: date) -> list[dict[str, Any]]:
         path = f"students/{child_guid}/behave"
-        return self.get(path, start=f"{start.isoformat()}T00:00:00")
+        return self.get(path, start=f"{start.isoformat()}T00:00:00") or []
 
     def _new_cookies(self) -> None:
         self.cookies = http.cookiejar.MozillaCookieJar()
@@ -207,14 +215,9 @@ class Client:
         try:
             with self.opener.open(request, timeout=TIMEOUT_SECONDS) as response:
                 return json.loads(response.read() or b"null"), response.headers
-        except urllib.error.HTTPError as error:
-            if method == "POST":
-                raise
-            if error.code == 401:
-                raise SessionExpired("The session ended.") from None
-            if error.code == 403:
-                raise Forbidden(path.split("?")[0]) from None
-            raise MashovError(f"HTTP {error.code} for {path.split('?')[0]}") from None
+        except urllib.error.HTTPError:
+            # The caller translates it: a 401 login is not a 401 read.
+            raise
         except (OSError, ValueError) as error:
             raise MashovError(f"Request failed: {type(error).__name__}") from None
 
@@ -222,7 +225,7 @@ class Client:
         """The device pass and cookies are secrets, so only the owner may read them."""
         self.state_path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         for path in (self.state_path, self.cookie_path):
-            os.close(os.open(path, os.O_CREAT | os.O_WRONLY, 0o600))
+            path.touch(mode=0o600)
             path.chmod(0o600)
         self.state_path.write_text(json.dumps(self.state))
         self.cookies.save(str(self.cookie_path), ignore_discard=True)

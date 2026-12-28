@@ -24,7 +24,7 @@ CHILDREN = [
 
 
 class FakeClient:
-    """Stands in for Client. An error in `failures` is raised once, in order."""
+    """Stands in for Client. Each listed failure is raised once, in order."""
 
     def __init__(self) -> None:
         self.children = CHILDREN

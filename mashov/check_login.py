@@ -11,12 +11,11 @@ import sys
 from collections import Counter
 from collections.abc import Callable
 from datetime import date
-from pathlib import Path
+from functools import partial
 from typing import Any
 
-from client import Client, Forbidden, MashovError, school_year
+from client import DEFAULT_STATE_DIR, Client, Forbidden, MashovError, school_year
 
-STATE_DIR = Path.home() / ".mashov"
 MAX_CHOICES = 20
 
 Items = list[dict[str, Any]]
@@ -71,8 +70,8 @@ def report_child(client: Client, guid: str, year_start: date) -> Items:
     print(f"  behavior events since {year_start}: {len(events)}")
 
     for route in ("outBehave", "dailyBehave"):
-        path = f"students/{guid}/{route}"
-        print(f"  {route}: {len(read(route, lambda path=path: client.get(path)))}")
+        items = read(route, partial(client.get, f"students/{guid}/{route}"))
+        print(f"  {route}: {len(items)}")
     return events
 
 
@@ -108,7 +107,7 @@ def report(client: Client) -> None:
 
 def main() -> None:
     """Log in once with the password, once without it, and print the report."""
-    client = Client(STATE_DIR)
+    client = Client(DEFAULT_STATE_DIR)
     school = choose_school(client.schools())
     username = input("Mashov username: ").strip()
     password = getpass.getpass("Mashov password (hidden while typing): ")
@@ -118,7 +117,7 @@ def main() -> None:
 
     if client.can_renew:
         # A new client proves that the saved files are enough on their own.
-        client = Client(STATE_DIR)
+        client = Client(DEFAULT_STATE_DIR)
         client.renew()
         print("Login without the password: OK")
     else:

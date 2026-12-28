@@ -16,7 +16,14 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
-from client import Client, LoginRejected, MashovError, SessionExpired
+from client import (
+    DEFAULT_STATE_DIR,
+    STATE_FILE,
+    Client,
+    LoginRejected,
+    MashovError,
+    SessionExpired,
+)
 from messages import messages_for
 
 # The screen template assumes the same end hour when it decides that a read is late.
@@ -103,8 +110,8 @@ class Feed:
                 {
                     "name": child.get("privateName") or "",
                     "messages": messages_for(
-                        client.homework(child["childGuid"]) or [],
-                        client.behavior(child["childGuid"], today) or [],
+                        client.homework(child["childGuid"]),
+                        client.behavior(child["childGuid"], today),
                         today,
                     ),
                 }
@@ -149,8 +156,8 @@ def new_server(feed: Feed, address: tuple[str, int]) -> ThreadingHTTPServer:
 def main() -> None:
     """Serve forever and poll in the main thread."""
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
-    state_dir = Path(os.environ.get("MASHOV_STATE_DIR", Path.home() / ".mashov"))
-    feed = Feed(lambda: Client(state_dir), state_dir / "device.json")
+    state_dir = Path(os.environ.get("MASHOV_STATE_DIR", DEFAULT_STATE_DIR))
+    feed = Feed(lambda: Client(state_dir), state_dir / STATE_FILE)
 
     server = new_server(feed, ("0.0.0.0", PORT))
     threading.Thread(target=server.serve_forever, daemon=True).start()
