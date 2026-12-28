@@ -3,13 +3,11 @@
 from __future__ import annotations
 
 import json
-import os
 import threading
 import urllib.error
 import urllib.request
 from collections.abc import Iterator
 from datetime import date, datetime
-from pathlib import Path
 from typing import Any
 
 import pytest
@@ -28,6 +26,7 @@ class FakeClient:
 
     def __init__(self) -> None:
         self.children = CHILDREN
+        self.can_renew = True
         self.renewals = 0
         self.renew_failures: list[Exception] = []
         self.read_failures: list[Exception] = []
@@ -35,7 +34,9 @@ class FakeClient:
     def renew(self) -> None:
         self.renewals += 1
         if self.renew_failures:
-            raise self.renew_failures.pop(0)
+            error = self.renew_failures.pop(0)
+            self.can_renew = not isinstance(error, LoginRejected)
+            raise error
 
     def homework(self, guid: str) -> list[dict[str, Any]]:
         if self.read_failures:
@@ -50,22 +51,22 @@ class FakeClient:
 class Setup:
     """A feed with a fake client and a clock the test can move."""
 
-    def __init__(self, state_path: Path) -> None:
+    def __init__(self) -> None:
         self.now = datetime(2026, 12, 28, 14, 5)
         self.client = FakeClient()
-        self.state_path = state_path
+        self.restart()
+
+    def restart(self) -> None:
+        """Start a new feed. Only what the client saved on disk survives."""
         self.feed = Feed(
             lambda: self.client,  # type: ignore[arg-type, return-value]
-            state_path,
             lambda: self.now,
         )
 
 
 @pytest.fixture
-def setup(tmp_path: Path) -> Setup:
-    state_path = tmp_path / "device.json"
-    state_path.write_text("{}")
-    return Setup(state_path)
+def setup() -> Setup:
+    return Setup()
 
 
 def test_snapshot_lists_children_youngest_class_first(setup: Setup) -> None:
@@ -155,11 +156,22 @@ def test_rejected_login_waits_for_a_new_device_pass(setup: Setup) -> None:
     setup.feed.poll()
     assert setup.client.renewals == 1
 
-    os.utime(setup.state_path, (1, 1))
+    setup.client.can_renew = True
     setup.feed.poll()
 
     assert setup.client.renewals == 2
     assert setup.feed.snapshot is not None
+
+
+def test_restart_does_not_try_a_rejected_login_again(setup: Setup) -> None:
+    setup.client.renew_failures = [LoginRejected("no")]
+    setup.feed.poll()
+
+    setup.restart()
+    setup.feed.poll()
+
+    assert setup.client.renewals == 1
+    assert setup.feed.answer() == {"login_needed": True}
 
 
 def test_rejected_login_is_told_until_a_new_device_pass(setup: Setup) -> None:
@@ -167,7 +179,7 @@ def test_rejected_login_is_told_until_a_new_device_pass(setup: Setup) -> None:
     setup.feed.poll()
     assert setup.feed.answer() == {"login_needed": True}
 
-    os.utime(setup.state_path, (1, 1))
+    setup.client.can_renew = True
 
     assert setup.feed.answer() == {"login_needed": False}
 

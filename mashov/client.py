@@ -23,7 +23,6 @@ APP_VERSION = "4.20250101"
 TIMEOUT_SECONDS = 20
 
 DEFAULT_STATE_DIR = Path.home() / ".mashov"
-STATE_FILE = "device.json"
 
 
 class MashovError(Exception):
@@ -60,7 +59,7 @@ class Client:
 
     def __init__(self, state_dir: Path, base_url: str = BASE_URL) -> None:
         self.base_url = base_url
-        self.state_path = state_dir / STATE_FILE
+        self.state_path = state_dir / "device.json"
         self.cookie_path = state_dir / "cookies.txt"
         self.csrf: str | None = None
         self.children: list[dict[str, Any]] = []
@@ -74,7 +73,8 @@ class Client:
 
     @property
     def can_renew(self) -> bool:
-        return bool(self.state.get("device_pass"))
+        """False when only a password login can help."""
+        return bool(self.state.get("device_pass")) and not self.state.get("rejected")
 
     def schools(self) -> list[dict[str, Any]]:
         return self.get("schools")
@@ -104,14 +104,20 @@ class Client:
         """Open a new session with the saved device pass, without the password.
 
         Raises:
-            LoginRejected: If there is no saved pass, or Mashov refuses it.
+            LoginRejected: If there is no usable pass, or Mashov refuses it.
             MashovError: If Mashov cannot be reached.
         """
         if not self.can_renew:
-            raise LoginRejected("No saved device pass. A password login is needed.")
+            raise LoginRejected("No usable device pass. A password login is needed.")
 
         headers = {"devicePass": self.state["device_pass"]}
-        self._start_session("loginDevice", self._device(), headers)
+        try:
+            self._start_session("loginDevice", self._device(), headers)
+        except LoginRejected:
+            # Saved, so that a restarted service does not try this pass again.
+            self.state["rejected"] = True
+            self._save()
+            raise
 
     def get(self, path: str, **query: str) -> Any:
         """Read one API path.

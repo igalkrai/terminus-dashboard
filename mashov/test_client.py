@@ -174,6 +174,38 @@ def test_outage_is_not_a_rejected_login(
     assert not isinstance(caught.value, LoginRejected)
 
 
+def test_rejected_pass_is_remembered_until_a_password_login(
+    new_client: Callable[[], Client],
+    portal: FakePortal,
+) -> None:
+    new_client().login(1, "parent", "right")
+    portal.login_error = (401, {})
+    with pytest.raises(LoginRejected):
+        new_client().renew()
+    portal.login_error = None
+
+    assert not new_client().can_renew
+    with pytest.raises(LoginRejected):
+        new_client().renew()
+    assert portal.posts == ["/api/login", "/api/loginDevice"]
+
+    new_client().login(1, "parent", "right")
+    assert new_client().can_renew
+
+
+def test_outage_does_not_reject_the_pass(
+    new_client: Callable[[], Client],
+    portal: FakePortal,
+) -> None:
+    new_client().login(1, "parent", "right")
+    portal.login_error = (503, {})
+
+    with pytest.raises(MashovError):
+        new_client().renew()
+
+    assert new_client().can_renew
+
+
 def test_ended_session_is_reported(new_client: Callable[[], Client]) -> None:
     client = new_client()
     client.login(1, "parent", "right")

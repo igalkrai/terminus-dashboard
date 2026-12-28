@@ -18,7 +18,6 @@ from typing import Any
 
 from client import (
     DEFAULT_STATE_DIR,
-    STATE_FILE,
     Client,
     LoginRejected,
     MashovError,
@@ -39,44 +38,42 @@ class Feed:
 
     Args:
         new_client: Builds a client from the files saved by check_login.py.
-        state_path: The saved device pass. A newer file lifts a rejected login.
         clock: Current local time.
     """
 
     def __init__(
         self,
         new_client: Callable[[], Client],
-        state_path: Path,
         clock: Callable[[], datetime] = datetime.now,
     ) -> None:
         self.new_client = new_client
-        self.state_path = state_path
         self.clock = clock
         self.snapshot: dict[str, Any] | None = None
         self._client: Client | None = None
-        self._rejected: float | None = None
+        self._alerted = False
 
     def poll(self) -> None:
         """Read Mashov once if it is time to. A failure keeps the last snapshot."""
-        if self.clock().hour not in READ_HOURS or self._is_rejected():
+        if self.clock().hour not in READ_HOURS or self._login_needed():
             return
 
         try:
             self.snapshot = self._read()
             logger.info("Mashov read.")
         except LoginRejected as error:
-            # Another attempt could lock the account, so wait for a new device pass.
-            self._rejected = self._pass_time()
+            # Another attempt could lock the account. The client saved the rejection.
             logger.error("%s Stopped until check_login.py runs again.", error)
         except MashovError as error:
             logger.warning("Mashov read failed: %s", error)
 
     def answer(self) -> dict[str, Any] | None:
         """Return what the screen needs, or None when there is nothing to tell yet."""
-        if self._rejected is None:
+        needed = self._login_needed()
+        self._alerted = self._alerted or needed
+        if not self._alerted:
             return self.snapshot
         # Told also when it ends: on an error Terminus would keep showing the alert.
-        return {**(self.snapshot or {}), "login_needed": self._is_rejected()}
+        return {**(self.snapshot or {}), "login_needed": needed}
 
     def _read(self) -> dict[str, Any]:
         # Kept only after a full read, so any failure starts a new session next time.
@@ -119,11 +116,9 @@ class Feed:
             ],
         }
 
-    def _is_rejected(self) -> bool:
-        return self._rejected is not None and self._rejected == self._pass_time()
-
-    def _pass_time(self) -> float:
-        return self.state_path.stat().st_mtime if self.state_path.exists() else 0.0
+    def _login_needed(self) -> bool:
+        """Ask the saved files, because check_login.py changes them from outside."""
+        return not self.new_client().can_renew
 
 
 def new_server(feed: Feed, address: tuple[str, int]) -> ThreadingHTTPServer:
@@ -157,7 +152,7 @@ def main() -> None:
     """Serve forever and poll in the main thread."""
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
     state_dir = Path(os.environ.get("MASHOV_STATE_DIR", DEFAULT_STATE_DIR))
-    feed = Feed(lambda: Client(state_dir), state_dir / STATE_FILE)
+    feed = Feed(lambda: Client(state_dir))
 
     server = new_server(feed, ("0.0.0.0", PORT))
     threading.Thread(target=server.serve_forever, daemon=True).start()
